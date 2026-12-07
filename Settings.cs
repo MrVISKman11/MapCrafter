@@ -40,7 +40,9 @@ namespace MapCrafter
         public TextNode ActiveProfileName { get; set; } = new("Currency+Rarity");
 
         // Multi-Profile Selection & Global Build Safety
+        [Newtonsoft.Json.JsonProperty(ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace)]
         public System.Collections.Generic.List<string> ActiveProfileNames { get; set; } = new();
+        [Newtonsoft.Json.JsonProperty(ObjectCreationHandling = Newtonsoft.Json.ObjectCreationHandling.Replace)]
         public System.Collections.Generic.List<string> GlobalBannedMods { get; set; } = new()
         {
             "cannot Regenerate",

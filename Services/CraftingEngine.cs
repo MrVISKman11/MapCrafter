@@ -297,66 +297,72 @@ namespace MapCrafter.Services
                     StatusMessage = $"Chiseling map ({map.Quality}% -> {targetQuality}%)...";
                     CraftLogger.Step("CHISEL", $"Selecting Cartographer's Chisel from {chisel.LocationDescription} (Stack: {chisel.StackCount})");
 
-                    // Move to Chisel in Stash and Right-Click to pick it up with generous human settle
-                    await CrafterInput.MoveCursorTo(chisel.ClickPosition);
-                    await Task.Delay(Math.Max(150, (delay / 2) + _rng.Next(30)), ct);
-                    Input.RightDown();
-                    await Task.Delay(50 + _rng.Next(20), ct);
-                    Input.RightUp();
-                    await Task.Delay(Math.Max(150, (delay / 2) + _rng.Next(30)), ct);
-
-                    // Hold Shift (native PoE repeat-apply key)
-                    CrafterInput.SetShift(true);
-                    await Task.Delay(80 + _rng.Next(25), ct);
-
-                    // Move cursor over target map in player inventory
-                    await CrafterInput.MoveCursorTo(map.ClickPosition);
-                    await Task.Delay(Math.Max(150, (delay / 2) + _rng.Next(30)), ct);
-
-                    int qualityAttempts = 0;
-                    int maxQualityAttempts = Math.Max(8, (targetQuality - map.Quality) + 3);
-
-                    try
+                    // Pick up Chisel and verify PoE entered UseItem cursor state
+                    if (!await PickupCurrencyForUse(gc, chisel.ClickPosition, delay, ct))
                     {
-                        while (map.Quality < targetQuality && qualityAttempts < maxQualityAttempts && !map.IsCorrupted)
+                        CraftLogger.Warn("CHISEL", "Failed to pick up Cartographer's Chisel onto cursor. Skipping chiseling stage for this map.");
+                    }
+                    else
+                    {
+                        // Hold Shift (native PoE repeat-apply key)
+                        CrafterInput.SetShift(true);
+                        await Task.Delay(80 + _rng.Next(25), ct);
+
+                        // Move cursor over target map in player inventory
+                        await CrafterInput.MoveCursorTo(map.ClickPosition);
+                        await Task.Delay(Math.Max(150, (delay / 2) + _rng.Next(30)), ct);
+
+                        int qualityAttempts = 0;
+                        int maxQualityAttempts = Math.Max(8, (targetQuality - map.Quality) + 3);
+
+                        try
                         {
-                            if (ct.IsCancellationRequested || CrafterInput.IsEmergencyStopPressed()) break;
-
-                            qualityAttempts++;
-                            int prevQ = map.Quality;
-                            CraftLogger.Step("CHISEL", $"Attempt #{qualityAttempts}: Applying Chisel to map in-place (Current Q: {prevQ}%)...");
-
-                            // Left-click map in-place
-                            await CrafterInput.LeftClickInPlace(delay);
-
-                            // Wait for server to confirm quality change
-                            var refreshed = await WaitForMapChange(gc, map.SlotX, map.SlotY, prevQ, map.Rarity, map.ModCount, timeoutMs: 750, expectedClickPos: map.ClickPosition);
-                            if (refreshed != null && refreshed.Quality != prevQ)
+                            while (map.Quality < targetQuality && qualityAttempts < maxQualityAttempts && !map.IsCorrupted)
                             {
-                                map.Quality = refreshed.Quality;
-                                map.Rarity = refreshed.Rarity;
-                                CraftLogger.Info("CHISEL", $"Map quality updated: {prevQ}% -> {map.Quality}%");
-                                if (map.Quality >= targetQuality) break;
-                            }
-                            else
-                            {
-                                CraftLogger.Warn("CHISEL", $"Could not detect quality change on map ({map.SlotX},{map.SlotY}). Stopping chiseling loop to prevent misclicks.");
-                                break;
-                            }
+                                if (ct.IsCancellationRequested || CrafterInput.IsEmergencyStopPressed()) break;
 
-                            // Humanized wait between chisel clicks based on ActionDelayMs
-                            int humanDelay = Math.Max(150, (delay / 2) + _rng.Next(30));
-                            await Task.Delay(humanDelay, ct);
+                                if (!IsCursorUsingCurrency(gc))
+                                {
+                                    CraftLogger.Warn("CHISEL", "Cursor is no longer in UseItem state during chiseling. Stopping chiseling loop.");
+                                    break;
+                                }
+
+                                qualityAttempts++;
+                                int prevQ = map.Quality;
+                                CraftLogger.Step("CHISEL", $"Attempt #{qualityAttempts}: Applying Chisel to map in-place (Current Q: {prevQ}%)...");
+
+                                // Left-click map in-place
+                                await CrafterInput.LeftClickInPlace(delay);
+
+                                // Wait for server to confirm quality change
+                                var refreshed = await WaitForMapChange(gc, map.SlotX, map.SlotY, prevQ, map.Rarity, map.ModCount, timeoutMs: 750, expectedClickPos: map.ClickPosition);
+                                if (refreshed != null && refreshed.Quality != prevQ)
+                                {
+                                    map.Quality = refreshed.Quality;
+                                    map.Rarity = refreshed.Rarity;
+                                    CraftLogger.Info("CHISEL", $"Map quality updated: {prevQ}% -> {map.Quality}%");
+                                    if (map.Quality >= targetQuality) break;
+                                }
+                                else
+                                {
+                                    CraftLogger.Warn("CHISEL", $"Could not detect quality change on map ({map.SlotX},{map.SlotY}). Stopping chiseling loop to prevent misclicks.");
+                                    break;
+                                }
+
+                                // Humanized wait between chisel clicks based on ActionDelayMs
+                                int humanDelay = Math.Max(150, (delay / 2) + _rng.Next(30));
+                                await Task.Delay(humanDelay, ct);
+                            }
                         }
-                    }
-                    finally
-                    {
-                        CrafterInput.SetShift(false);
-                        CrafterInput.SetCtrl(false);
-                        await Task.Delay(Math.Max(80, (delay / 4) + _rng.Next(20)), ct);
-                    }
+                        finally
+                        {
+                            CrafterInput.SetShift(false);
+                            CrafterInput.SetCtrl(false);
+                            await Task.Delay(Math.Max(80, (delay / 4) + _rng.Next(20)), ct);
+                        }
 
-                    CraftLogger.Info("CHISEL", $"Chiseling stage done. Final Quality: {map.Quality}% (Target: {targetQuality}%, Attempts used: {qualityAttempts})");
+                        CraftLogger.Info("CHISEL", $"Chiseling stage done. Final Quality: {map.Quality}% (Target: {targetQuality}%, Attempts used: {qualityAttempts})");
+                    }
                 }
             }
             else
@@ -440,6 +446,9 @@ namespace MapCrafter.Services
             map.Status = CraftStatus.Rerolling;
             CraftLogger.Step("REROLL", $"Starting evaluation & reroll loop (Max attempts: {maxAttempts}, Method: {rerollMethod}, Active Profiles: {activeProfiles.Count})...");
 
+            int consecutiveStalls = 0;
+            const int maxConsecutiveStalls = 5;
+
             while (map.AttemptsUsed < maxAttempts)
             {
                 if (ct.IsCancellationRequested) return false;
@@ -471,13 +480,21 @@ namespace MapCrafter.Services
 
                     CraftLogger.Step("REROLL", $"Selecting Chaos Orb from {chaos.LocationDescription} (Stack: {chaos.StackCount})");
 
-                    // Move to Chaos stack in Stash and Right-Click to pick it up with generous human settle
-                    await CrafterInput.MoveCursorTo(chaos.ClickPosition);
-                    await Task.Delay(Math.Max(150, (delay / 2) + _rng.Next(30)), ct);
-                    Input.RightDown();
-                    await Task.Delay(50 + _rng.Next(20), ct);
-                    Input.RightUp();
-                    await Task.Delay(Math.Max(150, (delay / 2) + _rng.Next(30)), ct);
+                    // Pick up Chaos Orb and verify PoE entered UseItem cursor state before holding Shift
+                    if (!await PickupCurrencyForUse(gc, chaos.ClickPosition, delay, ct))
+                    {
+                        consecutiveStalls++;
+                        CraftLogger.Warn("REROLL", $"Failed to pick up Chaos Orb onto cursor (stall {consecutiveStalls}/{maxConsecutiveStalls}).");
+                        if (consecutiveStalls >= maxConsecutiveStalls)
+                        {
+                            map.Status = CraftStatus.Failed;
+                            map.StatusDetails = "Failed to pick up Chaos Orb repeatedly";
+                            CraftLogger.Error("REROLL", "Aborting map after repeated Chaos Orb pickup failures.");
+                            return false;
+                        }
+                        await Task.Delay(200, ct);
+                        continue;
+                    }
 
                     // Hold Shift (native PoE repeat-apply key)
                     CrafterInput.SetShift(true);
@@ -487,11 +504,19 @@ namespace MapCrafter.Services
                     await CrafterInput.MoveCursorTo(map.ClickPosition);
                     await Task.Delay(Math.Max(150, (delay / 2) + _rng.Next(30)), ct);
 
+                    bool stalledInInnerLoop = false;
                     try
                     {
                         while (map.AttemptsUsed < maxAttempts)
                         {
                             if (ct.IsCancellationRequested || CrafterInput.IsEmergencyStopPressed()) break;
+
+                            if (!IsCursorUsingCurrency(gc))
+                            {
+                                CraftLogger.Warn("REROLL", "Cursor lost UseItem state during Chaos spam. Breaking out to re-select Chaos Orb.");
+                                stalledInInnerLoop = true;
+                                break;
+                            }
 
                             map.AttemptsUsed++;
                             map.ExaltsUsed = 0;
@@ -511,12 +536,14 @@ namespace MapCrafter.Services
                             var refreshed = await WaitForMapChange(gc, map.SlotX, map.SlotY, prevQ, prevR, prevModCount, prevAtlas, prevPackSize, prevMods, timeoutMs: 800, expectedClickPos: map.ClickPosition);
                             if (refreshed != null)
                             {
+                                consecutiveStalls = 0;
                                 UpdateMapData(map, refreshed);
                             }
                             else
                             {
+                                stalledInInnerLoop = true;
                                 CraftLogger.Warn("REROLL", $"Map at ({map.SlotX},{map.SlotY}) did not reflect changes within timeout. Stopping continuous in-place spam.");
-                                break; // Break out of continuous spam to avoid clicking blindly
+                                break; // Break out of continuous spam to re-select currency
                             }
 
                             // Evaluate updated map
@@ -545,6 +572,18 @@ namespace MapCrafter.Services
                         CrafterInput.SetShift(false);
                         CrafterInput.SetCtrl(false);
                         await Task.Delay(Math.Max(80, (delay / 4) + _rng.Next(20)), ct);
+                    }
+
+                    if (stalledInInnerLoop)
+                    {
+                        consecutiveStalls++;
+                        if (consecutiveStalls >= maxConsecutiveStalls)
+                        {
+                            map.Status = CraftStatus.Failed;
+                            map.StatusDetails = "Map stopped responding to Chaos Orbs";
+                            CraftLogger.Error("REROLL", $"Aborting map after {consecutiveStalls} consecutive Chaos reroll stalls.");
+                            return false;
+                        }
                     }
 
                     // Check if passed criteria
@@ -740,19 +779,78 @@ namespace MapCrafter.Services
             return true;
         }
 
+        private static bool IsCursorUsingCurrency(GameController gc)
+        {
+            var cursor = gc.IngameState?.IngameUi?.Cursor;
+            return cursor != null && cursor.Action == MouseActionType.UseItem;
+        }
+
+        private static async Task<bool> PickupCurrencyForUse(GameController gc, Vector2 currencyPos, int delayMs, CancellationToken ct, int maxAttempts = 3)
+        {
+            CrafterInput.SetShift(false);
+            CrafterInput.SetCtrl(false);
+
+            var cursor = gc.IngameState?.IngameUi?.Cursor;
+            if (cursor != null && (cursor.Action == MouseActionType.HoldItem || cursor.ChildCount > 0))
+            {
+                CraftLogger.Error("PICKUP", $"Aborting currency pickup: cursor is already holding an item (Action={cursor.Action}, ChildCount={cursor.ChildCount}).");
+                return false;
+            }
+
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                if (ct.IsCancellationRequested || CrafterInput.IsEmergencyStopPressed()) return false;
+
+                await CrafterInput.MoveCursorTo(currencyPos);
+                int preDelay = Math.Max(150, (delayMs / 2) + _rng.Next(30));
+                await Task.Delay(preDelay, ct);
+                if (ct.IsCancellationRequested || CrafterInput.IsEmergencyStopPressed()) return false;
+
+                Input.RightDown();
+                await Task.Delay(50 + _rng.Next(20), ct);
+                Input.RightUp();
+
+                // Poll Cursor.Action until PoE registers UseItem (up to 350ms)
+                var sw = Stopwatch.StartNew();
+                while (sw.ElapsedMilliseconds < 350)
+                {
+                    await Task.Delay(25, ct);
+                    if (IsCursorUsingCurrency(gc))
+                    {
+                        return true;
+                    }
+                }
+
+                var currentAction = gc.IngameState?.IngameUi?.Cursor?.Action;
+                CraftLogger.Warn("PICKUP", $"Right-click at ({currencyPos.X:F0}, {currencyPos.Y:F0}) did not enter UseItem state (Cursor.Action={currentAction}, attempt {attempt}/{maxAttempts}).");
+                await Task.Delay(120, ct);
+            }
+
+            return false;
+        }
+
         private static async Task<bool> ApplyCurrency(GameController gc, Vector2 currencyPos, Vector2 itemPos, int delayMs, CancellationToken ct)
         {
             CraftLogger.Info("APPLY", $"Right-clicking currency at ({currencyPos.X:F0}, {currencyPos.Y:F0}) -> Left-clicking target item at ({itemPos.X:F0}, {itemPos.Y:F0})");
 
-            // Right click currency
-            await CrafterInput.RightClickAt(currencyPos, delayMs);
-            if (ct.IsCancellationRequested || CrafterInput.IsEmergencyStopPressed()) return false;
+            // Right click currency and verify PoE entered UseItem state before moving to target item
+            if (!await PickupCurrencyForUse(gc, currencyPos, delayMs, ct))
+            {
+                CraftLogger.Warn("APPLY", $"Skipping left-click on target ({itemPos.X:F0}, {itemPos.Y:F0}): currency was not activated on cursor.");
+                return false;
+            }
 
             // Move to target item with settle
             await CrafterInput.MoveCursorTo(itemPos);
             int preDelay = Math.Max(180, delayMs + _rng.Next(25));
             await Task.Delay(preDelay, ct);
             if (ct.IsCancellationRequested || CrafterInput.IsEmergencyStopPressed()) return false;
+
+            if (!IsCursorUsingCurrency(gc))
+            {
+                CraftLogger.Warn("APPLY", $"Cursor lost UseItem state before clicking target at ({itemPos.X:F0}, {itemPos.Y:F0}). Aborting click to prevent item pickup.");
+                return false;
+            }
 
             // Left click target item to apply currency
             Input.LeftDown();
@@ -817,7 +915,7 @@ namespace MapCrafter.Services
             }
 
             CraftLogger.Warn("CONFIRM", $"Timeout ({timeoutMs}ms) waiting for map state change at ({slotX},{slotY}).");
-            return last;
+            return null;
         }
 
         private static ParsedMapItem? RefreshMap(GameController gc, int slotX, int slotY, Vector2? expectedClickPos = null)
